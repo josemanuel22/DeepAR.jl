@@ -1,0 +1,6 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+DeepAR = "568c6491-9d76-425c-9ea7-5a8ce8eae92f"
+
+[compat]
+Documenter = "1"
