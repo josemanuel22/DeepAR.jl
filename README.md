@@ -34,12 +34,22 @@ Random.seed!(42)
 series = Float32[sin(t / 8) + 0.05 * randn() for t in 1:108]
 history = series[1:100]
 model = Chain(RNN(1 => 8), Dense(8 => 2))
-losses = train_DeepAR(model, history, DeepARParams(epochs=12))
+losses = train_DeepAR(model, history, DeepARParams(epochs=200))
 prediction = forecasting_DeepAR(model, history, length(history), 8;
                                n_samples=64, rng=MersenneTwister(7))
 mae = sum(abs.(prediction .- series[101:108])) / 8
 @show losses[1] losses[end] mae
 ```
+
+![Observed and forecast values over eight held-out steps with a 90% predictive interval](docs/forecast.svg)
+
+In a reference run (Julia 1.10.10, Flux 0.16.17), mean absolute error
+was 0.0353 versus 0.5194 for repeating the last observation. The epoch
+count was chosen after comparing runs on this series. Seven of the eight
+held-out points fell inside the band. This small example illustrates the API.
+
+To regenerate the figure, run `python examples/plot_forecast.py` from the
+checkout with Julia on PATH and Matplotlib installed. Plotting is optional.
 
 ## Estimate uncertainty
 
@@ -50,13 +60,38 @@ Compute quantiles **across paths** for each forecast time.
 using Statistics
 
 paths = forecast_paths(model, history, length(history), 8;
-                       n_samples=1000, rng=MersenneTwister(12))
+                       n_samples=64, rng=MersenneTwister(7))
 intervals = [quantile(row, [0.05, 0.5, 0.95]) for row in eachrow(paths)]
-@assert size(paths) == (8, 1000)
+@assert size(paths) == (8, 64)
 ```
 
 These are pointwise model-based predictive intervals conditional on fitted
 weights. Evaluate empirical coverage on held-out data before relying on them.
+
+## Real data and interval coverage
+
+Run `julia --project examples/household.jl` from a checkout. The script
+differences the cumulative electricity meter for the circulation pump in
+household 3 to obtain hourly consumption (Wh). It checks UTC continuity
+and excludes interpolated readings by requiring a complete unflagged span.
+
+The RNN trains once on 1–28 January 2017 (UTC) for 200 epochs, using
+training-only normalization. From 29 January through 11 February, every
+eight hours we condition on the latest 48 observed hours and simulate 512
+paths for the next eight hours. The 42 windows have disjoint targets.
+The model weights stay fixed.
+
+| Forecast | Mean absolute error (Wh) |
+| --- | ---: |
+| Last observed hour | 15.44 |
+| Same hour the previous day | **4.18** |
+| DeepAR predictive mean | 6.88 |
+
+In this run the daily baseline was most accurate. The pointwise 90%
+intervals covered **244 of 336 observations (72.6%)** with mean width
+13.29 Wh. They understated uncertainty overall. The script also reports
+coverage by horizon. These results describe one device, period and seed,
+using Julia 1.10.10 and Flux 0.16.17.
 
 ## Model and training objective
 
@@ -111,4 +146,4 @@ The original, unmodified `src/household_data_60min_singleindex.csv` is
 distributed separately under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Source: Open Power System Data (2020), [Data Package Household Data,
 version 2020-04-15](https://data.open-power-system-data.org/household_data/2020-04-15/).
-Primary data from CoSSMic. The example and tests use synthetic observations.
+Primary data from CoSSMic. The household backtest uses this file. The quick start and tests use synthetic observations.
