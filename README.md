@@ -103,4 +103,12 @@ Use `Flux.DataLoader` with Flux 0.16.
 - Run `julia --project -e 'using Pkg; Pkg.test()'` to test training,
   sampling, shape validation and the example.
 
-[MIT license](LICENSE)
+## License and data attribution
+
+The code is available under the [MIT license](LICENSE).
+
+The original, unmodified `src/household_data_60min_singleindex.csv` is
+distributed separately under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Source: Open Power System Data (2020), [Data Package Household Data,
+version 2020-04-15](https://data.open-power-system-data.org/household_data/2020-04-15/).
+Primary data from CoSSMic. The example and tests use synthetic observations.
