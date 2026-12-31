@@ -1,0 +1,20 @@
+# DeepAR.jl
+
+> Julia implementation of univariate Gaussian autoregressive probabilistic forecasting inspired by DeepAR.
+
+Julia 1.10 or later. MIT license. Author: José Manuel de Frutos Porras.
+
+## Documentation
+
+- [README](https://github.com/josemanuel22/DeepAR.jl/blob/main/README.md): installation, examples, API and limitations.
+- [Documentation source](https://github.com/josemanuel22/DeepAR.jl/blob/main/docs/src/index.md): user guide.
+- [Source code](https://github.com/josemanuel22/DeepAR.jl/tree/main/src): implementation.
+- [Tests](https://github.com/josemanuel22/DeepAR.jl/tree/main/test): verification examples.
+- [Citation metadata](https://github.com/josemanuel22/DeepAR.jl/blob/main/CITATION.cff): software citation.
+- [Scientific reference](https://arxiv.org/abs/1704.04110): underlying methodology.
+
+## Usage notes
+
+Core APIs: DeepARParams, train_DeepAR, forecast_paths, forecasting_DeepAR. Uses Flux 0.16 and scalar regularly spaced time series on CPU. Predictive intervals are model-based and require empirical calibration. Does not implement the full original multi-series DeepAR pipeline.
+
+Use the README and source code as the authoritative references for current signatures and behavior.
