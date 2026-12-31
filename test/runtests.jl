@@ -27,7 +27,7 @@ using Test, DeepAR, Flux, Random
     @testset "Recurrent example and loaders" begin
         include(joinpath(@__DIR__, "..", "src", "example.jl"))
         @test isfinite(mae)
-        @test length(losses) == 12
+        @test length(losses) == 200
         @test all(isfinite, losses)
         @test size(prediction) == (8,)
         x = Flux.DataLoader(history[1:9]; batchsize=4, shuffle=false)
