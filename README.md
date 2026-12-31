@@ -1,76 +1,114 @@
-# DeepAR: Probabilistic Forecasting with Autoregressive Recurrent Networks
+# DeepAR.jl
 
-[![Build Status](https://github.com/josemanuel22/DeepAR.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/josemanuel22/DeepAR.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![CI](https://github.com/josemanuel22/DeepAR.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/josemanuel22/DeepAR.jl/actions/workflows/CI.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+Train a recurrent network to predict a **distribution for the next observation**
+and simulate paths beyond the last timestamp. This is a univariate Gaussian
+implementation inspired by [Salinas et al., DeepAR](https://arxiv.org/abs/1704.04110).
+It covers regularly spaced scalar series on CPU. It does not implement the
+paper's full multi-series pipeline, covariates or count likelihoods.
 
-DeepAR is a Julia module designed for probabilistic forecasting using autoregressive recurrent networks, based on the concept introduced in the paper [DeepAR: Probabilistic Forecasting with Autoregressive Recurrent Networks](https://arxiv.org/pdf/1704.04110.pdf).
+## Install
 
-## Installation
-Currently, DeepAR is not registered in Julia's General registry. To install, clone the repository directly.
+Use Julia 1.10 or later. In a Julia REPL, press `]` and run
 
-## Features
-DeepAR allows the training and use of deep learning models for time series forecasting. Key features include:
+```text
+activate --temp
+add https://github.com/josemanuel22/DeepAR.jl Flux@0.16
+```
 
-- Time series forecasting using autoregressive models.
-- Training and prediction with custom hyperparameters.
+For an unmerged branch, append `#branch-name` to the URL. From a checkout,
+run `julia --project -e 'using Pkg; Pkg.instantiate()'` instead.
 
-## Usage
+## Train and forecast
 
-### Importing the Module
-To use DeepAR, first import the module along with required dependencies:
+The [executable example](src/example.jl) holds out eight observations.
+The model sees only the training prefix. The reported error illustrates
+evaluation on one short series and is not a performance benchmark.
+
 ```julia
-using DeepAR
+using DeepAR, Flux, Random
+
+Random.seed!(42)
+series = Float32[sin(t / 8) + 0.05 * randn() for t in 1:108]
+history = series[1:100]
+model = Chain(RNN(1 => 8), Dense(8 => 2))
+losses = train_DeepAR(model, history, DeepARParams(epochs=12))
+prediction = forecasting_DeepAR(model, history, length(history), 8;
+                               n_samples=64, rng=MersenneTwister(7))
+mae = sum(abs.(prediction .- series[101:108])) / 8
+@show losses[1] losses[end] mae
 ```
 
-### Hyperparameters
-Define the hyperparameters for the DeepAR model using `DeepARParams`:
-- `η::Float64`: Learning rate for model training. Default is `1e-2`.
-- `n_mean::Int`: Number of samples used for computing the predictive mean. Default is `100`.
+## Estimate uncertainty
 
-### Training
-Train a DeepAR model with the `train_DeepAR` function:
-- Parameters:
-  - `model`: The DeepAR model.
-  - `loaderXtrain`: DataLoader with input sequences.
-  - `loaderYtrain`: DataLoader with target sequences.
-  - `hparams`: `DeepARParams` instance.
-- Returns a vector of loss values.
+Continue with the trained model. Each column contains one possible future.
+Compute quantiles **across paths** for each forecast time.
 
-### Forecasting
-Generate forecasts using the `forecasting_DeepAR` function:
-- Parameters:
-  - `model`: Trained DeepAR model.
-  - `ts`: Time series data.
-  - `t₀`: Starting time step for forecasting.
-  - `τ`: Number of time steps to forecast.
-  - `n_samples`: Number of samples per forecast (default: 100).
-- Returns a vector of forecasted values.
+```julia
+using Statistics
 
-## Example
-
-```Julia
-  using DeepAR
-
-  model = Chain(
-      RNN(1 => 10, relu), RNN(10 => 10, relu), Dense(10 => 16, relu), Dense(16 => 2, identity)
-  )
-
-  train_data = Float32.(randn(1, 1001))
-  deepAR_params = DeepARParams(; η=0.01, epochs=100, n_mean=100)
-
-  loaderXtrain = DataLoader(train_data[1:end-1], batchsize=1000)
-  loaderYtrain = DataLoader(train_data[2:end], batchsize=1000)
-
-  # Train the model
-  loss = train_DeepAR(model, loaderXtrain, loaderYtrain, deepAR_params)
+paths = forecast_paths(model, history, length(history), 8;
+                       n_samples=1000, rng=MersenneTwister(12))
+intervals = [quantile(row, [0.05, 0.5, 0.95]) for row in eachrow(paths)]
+@assert size(paths) == (8, 1000)
 ```
 
-## Contributing
-Contributions to the DeepAR module are welcome. Please submit issues and pull requests on the repository.
+These are pointwise model-based predictive intervals conditional on fitted
+weights. Evaluate empirical coverage on held-out data before relying on them.
 
-## License
-DeepAR is licensed under [MIT License](LICENSE). Please check the repository for more details.
+## Model and training objective
 
----
+Supply a stateless Flux chain that maps `1 × time` to `2 × time` and also
+accepts a trailing batch dimension at prediction time. Use causal layers
+such as `RNN`, `GRU` or `LSTM` followed by a two-output linear layer.
+The first output is the conditional mean. The second determines the scale
+through `σ = softplus(raw) + 1e-6`.
 
-For more detailed information and updates, refer to the DeepAR GitHub repository.
+For each observed transition the optimizer minimizes
+
+```math
+\ell_t = \tfrac12\log(2\pi) + \log\sigma_t +
+         \frac{(y_{t+1}-\mu_t)^2}{2\sigma_t^2}.
+```
+
+Training uses the observed previous value and the exact Gaussian loss.
+Forecasting draws a new value at every step and feeds it back into that path.
+The general implementation recomputes each prefix. For long histories or
+horizons, limit the context or simulate smaller groups of paths.
+
+## API
+
+| Function | Result |
+| --- | --- |
+| `train_DeepAR(model, series, params)` | Updates the model in place. Returns one mean negative log likelihood per epoch. |
+| `train_DeepAR(model, inputs, targets, params)` | One update per aligned pair of batches per epoch. Each batch starts a fresh sequence. |
+| `forecast_paths(model, ts, t₀, τ; n_samples=100, rng=...)` | A Float32 matrix of shape `τ × n_samples`, conditional on `ts[1:t₀]`. |
+| `forecasting_DeepAR(model, ts, t₀, τ; kwargs...)` | A vector of Monte Carlo means for times `t₀+1` through `t₀+τ`. |
+
+`DeepARParams(η=0.01, epochs=10)` configures Adam. Pass finite real vectors
+or one-row matrices. Values are converted to Float32. Fit preprocessing
+on the training set only. For loaders, pair `series[1:end-1]` with
+`series[2:end]` using identical batch sizes and `shuffle=false`.
+Use `Flux.DataLoader` with Flux 0.16.
+
+## Migration and testing
+
+- The older spelling `forescasting_DeepAR` remains an alias.
+- The legacy `n_mean` keyword is accepted but ignored. Sampling now occurs
+  only at prediction time. Use `n_samples` to control it.
+- Losses are now negative log likelihoods. Lower is better, and either sign
+  is possible for continuous densities.
+- Run `julia --project -e 'using Pkg; Pkg.test()'` to test training,
+  sampling, shape validation and the example.
+
+## License and data attribution
+
+The code is available under the [MIT license](LICENSE).
+
+The original, unmodified `src/household_data_60min_singleindex.csv` is
+distributed separately under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Source: Open Power System Data (2020), [Data Package Household Data,
+version 2020-04-15](https://data.open-power-system-data.org/household_data/2020-04-15/).
+Primary data from CoSSMic. The example and tests use synthetic observations.

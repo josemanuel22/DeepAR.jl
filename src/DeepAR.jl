@@ -1,70 +1,72 @@
 module DeepAR
 
-using Flux
-using StatsBase
+import Flux
 using Random
-using ProgressMeter
-using Distributions
+
+export DeepARParams, train_DeepAR, forecasting_DeepAR, forescasting_DeepAR, forecast_paths
 
 """
-DeepAR: Probabilistic Forecasting with Autoregressive Recurrent Networks
-https://arxiv.org/pdf/1704.04110.pdf
-"""
+    DeepARParams(; η=0.01, epochs=10, n_mean=100)
 
-"""
-DeepArParams
-
-Hyperparameters for the DeepAR model.
-
-- `η::Float64`: The learning rate for model training. Default is `1e-2`.
-- `n_mean::Int`: The number of samples used for computing the predictive mean. Default is `100`.
+Adam learning rate and number of passes. The legacy n_mean field is
+accepted for compatibility and ignored by the exact Gaussian likelihood.
 """
 Base.@kwdef mutable struct DeepARParams
-    η = 1e-2
+    η::Float64 = 1e-2
     epochs::Int = 10
     n_mean::Int = 100
 end
 
+function _series(x::AbstractArray{<:Real})
+    (ndims(x) == 1 || (ndims(x) == 2 && size(x, 1) == 1)) ||
+        throw(DimensionMismatch("expected a vector or 1 × time matrix"))
+    isempty(x) && throw(ArgumentError("empty series"))
+    y = Float32.(vec(x))
+    all(isfinite, y) || throw(ArgumentError("expected finite Float32 observations"))
+    return y
+end
+
+_scale(raw) = Flux.softplus(raw) + 1f-6
+
+function _nll(output, target)
+    size(output) == (2, length(target)) ||
+        throw(DimensionMismatch("model must return a 2 × time matrix"))
+    μ = output[1, :]
+    σ = _scale.(output[2, :])
+    terms = @. log(σ) + 0.5f0 * ((target - μ) / σ)^2
+    return sum(terms) / length(target) + Float32(log(2π) / 2)
+end
+
 """
-train_DeepAR(model, loaderXtrain, loaderYtrain, hparams)
+    train_DeepAR(model, series, params=DeepARParams())
+    train_DeepAR(model, inputs, targets, params)
 
-Train a DeepAR model using the given data loaders and hyperparameters.
-
-- `model`: The DeepAR model to be trained.
-- `loaderXtrain`: DataLoader containing input sequences for training.
-- `loaderYtrain`: DataLoader containing target sequences for training.
-- `hparams`: An instance of `DeepARParams` specifying hyperparameters for training.
-
-Returns a vector of loss values during training.
+Fit a univariate Gaussian model in place using teacher forcing. Return one
+mean negative log likelihood per update. Each pair of loader batches is an
+independent sequence, aligned by time. Use equal lengths and disable shuffling.
 """
-function train_DeepAR(model, loaderXtrain, loaderYtrain, hparams::DeepARParams)
-    # Assert that DataLoaders are not empty
-    # Check if the DataLoaders have data
-    if size(loaderXtrain.data, 1) == 0
-        throw(ArgumentError("loaderXtrain is empty and has no data to iterate over"))
-    end
-    if size(loaderYtrain.data, 1) == 0
-        throw(ArgumentError("loaderYtrain is empty and has no data to iterate over"))
-    end
+function train_DeepAR(model, series::AbstractArray{<:Real}, params::DeepARParams=DeepARParams())
+    x = _series(series)
+    length(x) >= 2 || throw(ArgumentError("need at least two observations"))
+    return train_DeepAR(model, (x[1:end-1],), (x[2:end],), params)
+end
 
-    losses = []
-    optim = Flux.setup(Flux.Adam(hparams.η), model)
-    @showprogress for epoch in 1:hparams.epochs
-        for (batch_Xₜ, batch_Xₜ₊₁) in zip(loaderXtrain, loaderYtrain)
-            loss, grads = Flux.withgradient(model) do m
-                likelihood = 0
-                Flux.reset!(m)
-                model([batch_Xₜ[1]])
-                for (x, y) in zip(batch_Xₜ[2:end], batch_Xₜ₊₁[2:end])
-                    μ, logσ = model([x])
-                    σ = softplus(logσ)
-                    ŷ = mean(μ .+ σ .* Float32.(rand(Normal(μ, σ), hparams.n_mean)))
-                    likelihood =
-                        -(log(sqrt(2 * π)) + log(σ) + ((y - ŷ)^2 / (2 * σ^2))) + likelihood
-                end
-                likelihood / length(batch_Xₜ)
+function train_DeepAR(model, inputs, targets, params::DeepARParams)
+    params.epochs > 0 || throw(ArgumentError("epochs must be positive"))
+    isfinite(params.η) && params.η > 0 || throw(ArgumentError("invalid learning rate"))
+    length(inputs) == length(targets) || throw(DimensionMismatch("different batch counts"))
+    length(inputs) > 0 || throw(ArgumentError("empty loaders"))
+    state = Flux.setup(Flux.Adam(params.η), model)
+    losses = Float64[]
+    for _ in 1:params.epochs
+        for (a, b) in zip(inputs, targets)
+            x, y = _series(a), _series(b)
+            length(x) == length(y) || throw(DimensionMismatch("unaligned batch lengths"))
+            loss, grad = Flux.withgradient(model) do m
+                _nll(m(reshape(x, 1, :)), y)
             end
-            Flux.update!(optim, model, grads[1])
+            isfinite(loss) || throw(DomainError(loss, "nonfinite Gaussian loss"))
+            Flux.update!(state, model, grad[1])
             push!(losses, loss)
         end
     end
@@ -72,34 +74,41 @@ function train_DeepAR(model, loaderXtrain, loaderYtrain, hparams::DeepARParams)
 end
 
 """
-forecasting_DeepAR(model, ts, t₀, τ; n_samples=100)
+    forecast_paths(model, ts, t₀, τ; n_samples=100, rng=Random.default_rng())
 
-Generate forecasts using a trained DeepAR model.
-
-- `model`: The trained DeepAR model.
-- `ts`: Time series data used for forecasting.
-- `t₀`: Time step at which forecasting starts.
-- `τ`: Number of time steps to forecast.
-- `n_samples`: Number of samples to draw for each forecast (default is 100).
-
-Returns a vector containing the forecasted values.
+Condition on observations 1:t₀ and draw an independent trajectory per column.
+Row h predicts time t₀+h. Uses a batched stateless Flux sequence model.
 """
-function forescasting_DeepAR(model, ts, t₀, τ; n_samples=100)
-    prediction = []
-    Flux.reset!(model)
-    μ, logσ = 0.0f0, 0.0f0
-    for x in ts[1:t₀]
-        μ, logσ = model([x])
+function forecast_paths(model, ts::Union{AbstractVector,AbstractMatrix}, t₀::Integer,
+                        τ::Integer; n_samples::Integer=100, rng::AbstractRNG=Random.default_rng())
+    1 <= t₀ <= length(ts) || throw(ArgumentError("t₀ outside observed history"))
+    τ >= 0 || throw(ArgumentError("negative horizon"))
+    n_samples > 0 || throw(ArgumentError("n_samples must be positive"))
+    ndims(ts) == 1 || size(ts, 1) == 1 || throw(DimensionMismatch("expected one series"))
+    history = _series(view(ts, 1:t₀))
+    paths = Matrix{Float32}(undef, t₀ + τ, n_samples)
+    paths[1:t₀, :] .= history
+    for t in t₀:(t₀ + τ - 1)
+        # Re-evaluate the prefix so arbitrary stateless Flux chains can be used.
+        output = model(reshape(paths[1:t, :], 1, t, n_samples))
+        size(output) == (2, t, n_samples) ||
+            throw(DimensionMismatch("model must return 2 × time × samples"))
+        for j in 1:n_samples
+            μ, raw = output[1, t, j], output[2, t, j]
+            paths[t+1, j] = μ + _scale(raw) * randn(rng, Float32)
+            isfinite(paths[t+1, j]) || throw(DomainError(t, "nonfinite forecast"))
+        end
     end
-
-    for x in ts[(t₀+1):(t₀+τ)]
-        ŷ = mean(Float32.(rand(Normal(μ, softplus(logσ)), n_samples)))
-        μ, logσ = model([ŷ])
-        append!(prediction, ŷ)
-    end
-    return prediction
+    return paths[t₀+1:end, :]
 end
 
-export forescasting_DeepAR, train_DeepAR, DeepARParams
+"""Return the Monte Carlo mean at each horizon. See forecast_paths for keywords."""
+function forecasting_DeepAR(model, ts, t₀, τ; kwargs...)
+    paths = forecast_paths(model, ts, t₀, τ; kwargs...)
+    return vec(sum(paths; dims=2)) ./ size(paths, 2)
+end
 
-end # module
+"""Legacy spelling of forecasting_DeepAR."""
+const forescasting_DeepAR = forecasting_DeepAR
+
+end
