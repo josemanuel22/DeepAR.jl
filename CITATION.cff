@@ -1,0 +1,11 @@
+cff-version: "1.2.0"
+message: "If you use this software, please cite it using the metadata below."
+title: "DeepAR.jl"
+type: software
+authors:
+  - given-names: "José Manuel"
+    family-names: "de Frutos Porras"
+    orcid: "https://orcid.org/0009-0002-5251-0515"
+version: "0.1.0"
+license: MIT
+repository-code: "https://github.com/josemanuel22/DeepAR.jl"
