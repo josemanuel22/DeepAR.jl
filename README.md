@@ -138,6 +138,12 @@ Use `Flux.DataLoader` with Flux 0.16.
 - Run `julia --project -e 'using Pkg; Pkg.test()'` to test training,
   sampling, shape validation and the example.
 
+## Use of AI
+
+The initial version of this package was written by a human. The 0.1.0 update
+(Flux 0.16 support, the Gaussian likelihood and the forecasting code) was
+written with AI assistance and reviewed by the author.
+
 ## License and data attribution
 
 The code is available under the [MIT license](LICENSE).
