@@ -1,7 +1,7 @@
 name = "DeepAR"
 uuid = "568c6491-9d76-425c-9ea7-5a8ce8eae92f"
 authors = ["José Manuel de Frutos"]
-version = "0.1.0"
+version = "2.0.0"
 
 [deps]
 Flux = "587475ba-b771-5e3f-ad9e-33799f191a9c"

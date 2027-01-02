@@ -128,7 +128,7 @@ on the training set only. For loaders, pair `series[1:end-1]` with
 `series[2:end]` using identical batch sizes and `shuffle=false`.
 Use `Flux.DataLoader` with Flux 0.16.
 
-## Migration and testing
+## Migration from v1.0.0 and testing
 
 - The older spelling `forescasting_DeepAR` remains an alias.
 - The legacy `n_mean` keyword is accepted but ignored. Sampling now occurs
@@ -140,7 +140,7 @@ Use `Flux.DataLoader` with Flux 0.16.
 
 ## Use of AI
 
-The initial version of this package was written by a human. The 0.1.0 update
+The initial version of this package was written by a human. The modernization included in v2.0.0
 (Flux 0.16 support, the Gaussian likelihood and the forecasting code) was
 written with AI assistance and reviewed by the author.
 
